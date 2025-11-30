@@ -1,0 +1,122 @@
+import time
+import random
+from collections import deque
+import matplotlib.pyplot as plt
+
+# --- 1. Create fake price feeds (real vs delayed) ---
+def generate_prices(n=200, start=100.0):
+    prices = []
+    px = start
+    for _ in range(n):
+        px += random.uniform(-0.5, 0.5)
+        prices.append(round(px, 2))
+    return prices
+
+real_prices = generate_prices()
+start_time = time.time()
+
+real_feed = deque([(start_time + i*0.05, p) for i, p in enumerate(real_prices)])  # 50ms ticks
+delayed_feed = deque([(t + 1.5, p) for t, p in real_feed])  # 1.5s delayed
+
+# --- 2. Trading bot variables ---
+cash = 10_000
+position = 0
+trade_log = []
+
+# For plotting
+times = []
+real_history = []
+delayed_history = []
+value_history = []
+trade_times = []
+trade_prices = []
+trade_sides = []
+
+# --- 3. Simulation loop ---
+while real_feed and delayed_feed:
+    now = time.time()
+
+    # Convert to relative seconds for clean plotting
+    rel_now = now - start_time
+
+    # Get current "real" price
+    if real_feed and real_feed[0][0] <= now:
+        _, real_px = real_feed.popleft()
+    else:
+        real_px = None
+
+    # Get delayed price
+    if delayed_feed and delayed_feed[0][0] <= now:
+        _, delayed_px = delayed_feed.popleft()
+    else:
+        delayed_px = None
+
+    # If both prices known and there's a difference, trade
+    if real_px and delayed_px:
+
+        # Trading logic
+        if real_px > delayed_px:  # future going up
+            qty = 10
+            cost = delayed_px * qty
+            if cash >= cost:
+                cash -= cost
+                position += qty
+                trade_log.append(("BUY", qty, delayed_px))
+                trade_times.append(rel_now)
+                trade_prices.append(delayed_px)
+                trade_sides.append("BUY")
+
+        elif real_px < delayed_px:  # future going down
+            if position > 0:
+                qty = 10
+                cash += delayed_px * qty
+                position -= qty
+                trade_log.append(("SELL", qty, delayed_px))
+                trade_times.append(rel_now)
+                trade_prices.append(delayed_px)
+                trade_sides.append("SELL")
+
+        # Track portfolio/price history *after* trading
+        portfolio_value = cash + position * real_px
+
+        times.append(rel_now)
+        real_history.append(real_px)
+        delayed_history.append(delayed_px)
+        value_history.append(portfolio_value)
+
+    time.sleep(0.01)
+
+# Final P&L
+final_value = cash + position * (real_px or delayed_px)
+print("Final value:", round(final_value, 2))
+print("Number of trades:", len(trade_log))
+print("First 5 trades:", trade_log[:5])
+
+# --- 4. Plot results ---
+# Price chart
+plt.figure(figsize=(12,5))
+plt.plot(times, real_history, label="Real Price", linewidth=2)
+plt.plot(times, delayed_history, label="Delayed Price (1.5s lag)", linestyle="--", linewidth=2)
+
+# Add trade markers
+for t, p, s in zip(trade_times, trade_prices, trade_sides):
+    color = "green" if s == "BUY" else "red"
+    marker = "^" if s == "BUY" else "v"
+    plt.scatter(t, p, color=color, marker=marker, s=70)
+
+plt.xlabel("Time (seconds)")
+plt.ylabel("Price ($)")
+plt.title("Real vs. Delayed Price Feed (with Trades)")
+plt.legend()
+plt.grid(True)
+plt.show()
+
+# Portfolio value chart
+plt.figure(figsize=(12,5))
+plt.plot(times, value_history, label="Portfolio Value", color="green", linewidth=2)
+plt.xlabel("Time (seconds)")
+plt.ylabel("Portfolio Value ($)")
+plt.title("Bot Performance Over Time (Mark-to-Market)")
+plt.grid(True)
+plt.legend()
+plt.show()
